@@ -35,11 +35,11 @@ config MLKEM_UART_BAUDRATE
 
 config WIFI_SSID
     string "Wi-Fi SSID"
-    default "abcde"
+    default "KUMALA_10"
 
 config WIFI_PASSWORD
     string "Wi-Fi password"
-    default "119922883377"
+    default "kumalasari10"
 
 config MQTT_BROKER_URI
     string "MQTT broker URI"
