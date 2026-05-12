@@ -6,9 +6,29 @@
 #include "scenario_local.h"
 #include "scenario_mqtt.h"
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include <stdio.h>
 
 static const char *TAG = "app";
+
+#define MLKEM_TASK_STACK_BYTES (32 * 1024)
+#define MLKEM_TASK_STACK_WORDS (MLKEM_TASK_STACK_BYTES / sizeof(StackType_t))
+
+static energy_sampler_t s_sampler;
+
+static void mlkem_task(void *arg) {
+    energy_sampler_t *sampler = (energy_sampler_t *)arg;
+
+#if CONFIG_SCENARIO_1
+    scenario_mqtt_run(sampler);
+#else
+    scenario_local_run(sampler);
+#endif
+
+    vTaskDelete(NULL);
+}
 
 static void configure_cpu_policy(void) {
 #if CONFIG_SCENARIO_2 && CONFIG_PM_ENABLE
@@ -35,14 +55,20 @@ void app_main(void) {
 
     configure_cpu_policy();
 
-    energy_sampler_t sampler = {0};
-    if (energy_sampler_init(&sampler) != ESP_OK) {
+    s_sampler = (energy_sampler_t){0};
+    if (energy_sampler_init(&s_sampler) != ESP_OK) {
         ESP_LOGW(TAG, "Energy sampler init failed");
     }
 
-#if CONFIG_SCENARIO_1
-    scenario_mqtt_run(&sampler);
-#else
-    scenario_local_run(&sampler);
-#endif
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        mlkem_task,
+        "mlkem_task",
+        MLKEM_TASK_STACK_WORDS,
+        &s_sampler,
+        tskIDLE_PRIORITY + 2,
+        NULL,
+        1);
+    if (ok != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start ML-KEM task");
+    }
 }

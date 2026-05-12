@@ -25,6 +25,7 @@ typedef struct {
     uint64_t energy_uj;
     uint64_t samples;
     uint32_t sample_period_ms;
+    float last_power_w;
     bool running;
     TaskHandle_t task;
     portMUX_TYPE lock;

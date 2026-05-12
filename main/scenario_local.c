@@ -11,6 +11,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include <stdlib.h>
+
 static const char *TAG = "scenario_local";
 
 static void log_op(uint32_t iter,
@@ -28,11 +30,15 @@ void scenario_local_run(energy_sampler_t *sampler) {
     ESP_LOGI(TAG, "Scenario 2: local compute (%s)", MLKEM_VARIANT_NAME);
     metrics_log_header_s2();
 
-    uint8_t pk[MLKEM_PUBLICKEY_BYTES];
-    uint8_t sk[MLKEM_SECRETKEY_BYTES];
-    uint8_t ct[MLKEM_CIPHERTEXT_BYTES];
-    uint8_t ss_enc[MLKEM_SHAREDSECRET_BYTES];
-    uint8_t ss_dec[MLKEM_SHAREDSECRET_BYTES];
+    uint8_t *pk = heap_caps_malloc(MLKEM_PUBLICKEY_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *sk = heap_caps_malloc(MLKEM_SECRETKEY_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *ct = heap_caps_malloc(MLKEM_CIPHERTEXT_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *ss_enc = heap_caps_malloc(MLKEM_SHAREDSECRET_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *ss_dec = heap_caps_malloc(MLKEM_SHAREDSECRET_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (!pk || !sk || !ct || !ss_enc || !ss_dec) {
+        ESP_LOGE(TAG, "Heap allocation failed for ML-KEM buffers");
+        goto cleanup;
+    }
 
     for (uint32_t iter = 0; iter < CONFIG_MLKEM_ITERATIONS; iter++) {
         energy_result_t energy = {0};
@@ -73,10 +79,32 @@ void scenario_local_run(energy_sampler_t *sampler) {
         }
         log_op(iter, "decaps", mlkem_cycle_diff(c0, c1), (t1 - t0), energy.energy_uj);
 
-        mlkem_secure_zero(pk, sizeof(pk));
-        mlkem_secure_zero(sk, sizeof(sk));
-        mlkem_secure_zero(ct, sizeof(ct));
-        mlkem_secure_zero(ss_enc, sizeof(ss_enc));
-        mlkem_secure_zero(ss_dec, sizeof(ss_dec));
+        mlkem_secure_zero(pk, MLKEM_PUBLICKEY_BYTES);
+        mlkem_secure_zero(sk, MLKEM_SECRETKEY_BYTES);
+        mlkem_secure_zero(ct, MLKEM_CIPHERTEXT_BYTES);
+        mlkem_secure_zero(ss_enc, MLKEM_SHAREDSECRET_BYTES);
+        mlkem_secure_zero(ss_dec, MLKEM_SHAREDSECRET_BYTES);
+    }
+
+cleanup:
+    if (pk) {
+        mlkem_secure_zero(pk, MLKEM_PUBLICKEY_BYTES);
+        free(pk);
+    }
+    if (sk) {
+        mlkem_secure_zero(sk, MLKEM_SECRETKEY_BYTES);
+        free(sk);
+    }
+    if (ct) {
+        mlkem_secure_zero(ct, MLKEM_CIPHERTEXT_BYTES);
+        free(ct);
+    }
+    if (ss_enc) {
+        mlkem_secure_zero(ss_enc, MLKEM_SHAREDSECRET_BYTES);
+        free(ss_enc);
+    }
+    if (ss_dec) {
+        mlkem_secure_zero(ss_dec, MLKEM_SHAREDSECRET_BYTES);
+        free(ss_dec);
     }
 }

@@ -16,6 +16,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define MQTT_RESP_BIT    BIT0
@@ -120,12 +121,15 @@ void scenario_mqtt_run(energy_sampler_t *sampler) {
 
     metrics_log_header_s1();
 
-    uint8_t pk[MLKEM_PUBLICKEY_BYTES];
-    uint8_t sk[MLKEM_SECRETKEY_BYTES];
-    uint8_t ct[MLKEM_CIPHERTEXT_BYTES];
-    uint8_t ss_dec[MLKEM_SHAREDSECRET_BYTES];
-
-    uint8_t payload_pub[MLKEM_PUBLICKEY_BYTES + 4];
+    uint8_t *pk = heap_caps_malloc(MLKEM_PUBLICKEY_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *sk = heap_caps_malloc(MLKEM_SECRETKEY_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *ct = heap_caps_malloc(MLKEM_CIPHERTEXT_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *ss_dec = heap_caps_malloc(MLKEM_SHAREDSECRET_BYTES, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *payload_pub = heap_caps_malloc(MLKEM_PUBLICKEY_BYTES + 4, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (!pk || !sk || !ct || !ss_dec || !payload_pub) {
+        ESP_LOGE(TAG, "Heap allocation failed for ML-KEM buffers");
+        goto cleanup;
+    }
 
     int64_t prev_latency_us = 0;
 
@@ -265,9 +269,31 @@ void scenario_mqtt_run(energy_sampler_t *sampler) {
                        stack_hwm_bytes,
                        cpu_util);
 
-        mlkem_secure_zero(pk, sizeof(pk));
-        mlkem_secure_zero(sk, sizeof(sk));
-        mlkem_secure_zero(ct, sizeof(ct));
-        mlkem_secure_zero(ss_dec, sizeof(ss_dec));
+        mlkem_secure_zero(pk, MLKEM_PUBLICKEY_BYTES);
+        mlkem_secure_zero(sk, MLKEM_SECRETKEY_BYTES);
+        mlkem_secure_zero(ct, MLKEM_CIPHERTEXT_BYTES);
+        mlkem_secure_zero(ss_dec, MLKEM_SHAREDSECRET_BYTES);
+    }
+
+cleanup:
+    if (pk) {
+        mlkem_secure_zero(pk, MLKEM_PUBLICKEY_BYTES);
+        free(pk);
+    }
+    if (sk) {
+        mlkem_secure_zero(sk, MLKEM_SECRETKEY_BYTES);
+        free(sk);
+    }
+    if (ct) {
+        mlkem_secure_zero(ct, MLKEM_CIPHERTEXT_BYTES);
+        free(ct);
+    }
+    if (ss_dec) {
+        mlkem_secure_zero(ss_dec, MLKEM_SHAREDSECRET_BYTES);
+        free(ss_dec);
+    }
+    if (payload_pub) {
+        mlkem_secure_zero(payload_pub, MLKEM_PUBLICKEY_BYTES + 4);
+        free(payload_pub);
     }
 }
