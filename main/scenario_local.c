@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "metrics.h"
+#include "microbench.h"
 #include "mlkem_config.h"
 #include "mlkem_util.h"
 
@@ -12,6 +13,7 @@
 #include "freertos/task.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 static const char *TAG = "scenario_local";
 
@@ -24,6 +26,26 @@ static void log_op(uint32_t iter,
     uint32_t heap_min = esp_get_minimum_free_heap_size();
     uint32_t stack_hwm_bytes = (uint32_t)uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
     metrics_log_s2(iter, MLKEM_VARIANT_NAME, op, cycles, time_us, energy_uj, heap_free, heap_min, stack_hwm_bytes);
+}
+
+static bool mlkem_selftest(uint8_t *pk,
+                           uint8_t *sk,
+                           uint8_t *ct,
+                           uint8_t *ss_enc,
+                           uint8_t *ss_dec) {
+    int ret = mlkem_keypair(pk, sk);
+    if (ret != 0) {
+        return false;
+    }
+    ret = mlkem_encaps(ct, ss_enc, pk);
+    if (ret != 0) {
+        return false;
+    }
+    ret = mlkem_decaps(ss_dec, ct, sk);
+    if (ret != 0) {
+        return false;
+    }
+    return memcmp(ss_enc, ss_dec, MLKEM_SHAREDSECRET_BYTES) == 0;
 }
 
 void scenario_local_run(energy_sampler_t *sampler) {
@@ -39,6 +61,18 @@ void scenario_local_run(energy_sampler_t *sampler) {
         ESP_LOGE(TAG, "Heap allocation failed for ML-KEM buffers");
         goto cleanup;
     }
+
+#if CONFIG_MLKEM_SELFTEST
+    if (!mlkem_selftest(pk, sk, ct, ss_enc, ss_dec)) {
+        ESP_LOGE(TAG, "Self-test failed: shared secret mismatch");
+    } else {
+        ESP_LOGI(TAG, "Self-test passed");
+    }
+#endif
+
+#if CONFIG_MLKEM_MICROBENCH
+    mlkem_microbench_run(sampler);
+#endif
 
     for (uint32_t iter = 0; iter < CONFIG_MLKEM_ITERATIONS; iter++) {
         energy_result_t energy = {0};
