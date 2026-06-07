@@ -14,6 +14,21 @@ config MLKEM_1024
     bool "ML-KEM-1024"
 endchoice
 
+config MLKEM_PIE_OPT
+        bool "Enable PIE kernels (ESP32-S3)"
+        default n
+        help
+            Enable PIE-optimized ML-KEM kernels when available.
+            Disable to use the clean PQClean implementation.
+
+config MLKEM_PIE_AGGRESSIVE
+    bool "Enable aggressive PIE optimizations (batched SAR, vector tables)"
+    depends on MLKEM_PIE_OPT
+    default y
+    help
+        Enables more aggressive PIE optimizations such as batched SAR usage
+        and constant vector tables for PIE helpers.
+
 choice
     prompt "Scenario"
     default SCENARIO_2
@@ -28,6 +43,23 @@ endchoice
 config MLKEM_ITERATIONS
     int "Iterations per run"
     default 100
+
+config MLKEM_SELFTEST
+    bool "Run KEM self-test before Scenario 2"
+    default n
+    help
+        Runs a single keygen/encaps/decaps and checks shared secrets.
+
+config MLKEM_MICROBENCH
+    bool "Enable NTT/invNTT/basemul microbench (Scenario 2)"
+    default n
+    help
+        Emit extra s2 rows for microbench ops before normal Scenario 2 loop.
+
+config MLKEM_MICROBENCH_ITERS
+    int "Microbench iterations"
+    default 10
+    depends on MLKEM_MICROBENCH
 
 config MLKEM_UART_BAUDRATE
     int "CSV UART baudrate"

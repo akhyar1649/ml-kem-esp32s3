@@ -31,6 +31,7 @@ static uint8_t s_rx_buf[MLKEM_CIPHERTEXT_BYTES + 4];
 static size_t s_rx_total;
 static size_t s_rx_expected;
 static int64_t s_resp_time_us;
+static bool s_receiving_ct;
 
 static bool topic_match(const char *topic, int topic_len, const char *expected) {
     size_t len = strlen(expected);
@@ -38,6 +39,24 @@ static bool topic_match(const char *topic, int topic_len, const char *expected) 
         return false;
     }
     return memcmp(topic, expected, len) == 0;
+}
+
+static void bytes_to_hex(char *out, size_t out_len, const uint8_t *in, size_t in_len) {
+    static const char kHex[] = "0123456789abcdef";
+
+    if (out_len < (in_len * 2 + 1)) {
+        if (out_len > 0) {
+            out[0] = '\0';
+        }
+        return;
+    }
+
+    for (size_t i = 0; i < in_len; i++) {
+        uint8_t v = in[i];
+        out[2 * i] = kHex[v >> 4];
+        out[2 * i + 1] = kHex[v & 0x0F];
+    }
+    out[2 * in_len] = '\0';
 }
 
 static void mqtt_event_handler(void *handler_args,
@@ -53,13 +72,16 @@ static void mqtt_event_handler(void *handler_args,
     }
 
     if (event_id == MQTT_EVENT_DATA) {
-        if (!topic_match(event->topic, event->topic_len, CONFIG_MQTT_TOPIC_CIPHERTEXT)) {
-            return;
-        }
-
         if (event->current_data_offset == 0) {
-            s_rx_total = 0;
-            s_rx_expected = event->total_data_len;
+            s_receiving_ct = topic_match(event->topic, event->topic_len,
+                                         CONFIG_MQTT_TOPIC_CIPHERTEXT);
+            if (s_receiving_ct) {
+                s_rx_total = 0;
+                s_rx_expected = event->total_data_len;
+            }
+        }
+        if (!s_receiving_ct) {
+            return;
         }
 
         if (s_rx_expected > sizeof(s_rx_buf)) {
@@ -74,6 +96,7 @@ static void mqtt_event_handler(void *handler_args,
         if (s_rx_total >= s_rx_expected) {
             s_resp_time_us = esp_timer_get_time();
             xEventGroupSetBits(s_mqtt_event_group, MQTT_RESP_BIT);
+            s_receiving_ct = false;
         }
     }
 }
@@ -91,12 +114,14 @@ static void mqtt_wait_connected(void) {
     xEventGroupWaitBits(s_mqtt_event_group, MQTT_CONN_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
 }
 
+#if CONFIG_MQTT_RECONNECT_EACH_ITER
 static void mqtt_reconnect_for_iteration(void) {
     esp_mqtt_client_disconnect(s_client);
     xEventGroupClearBits(s_mqtt_event_group, MQTT_CONN_BIT);
     esp_mqtt_client_reconnect(s_client);
     mqtt_wait_connected();
 }
+#endif
 
 void scenario_mqtt_run(energy_sampler_t *sampler) {
     ESP_LOGI(TAG, "Scenario 1: MQTT handshake (%s)", MLKEM_VARIANT_NAME);
@@ -135,10 +160,20 @@ void scenario_mqtt_run(energy_sampler_t *sampler) {
 
     for (uint32_t iter = 0; iter < CONFIG_MLKEM_ITERATIONS; iter++) {
         energy_result_t energy = {0};
+        energy_result_t reconnect_energy = {0};
+        int64_t reconnect_us = 0;
         int packet_loss = 0;
+        char ss_dec_hex[MLKEM_SHAREDSECRET_BYTES * 2 + 1];
+
+        ss_dec_hex[0] = '\0';
 
 #if CONFIG_MQTT_RECONNECT_EACH_ITER
+        energy_sampler_start(sampler);
+        int64_t t_reconn_start = esp_timer_get_time();
         mqtt_reconnect_for_iteration();
+        reconnect_us = esp_timer_get_time() - t_reconn_start;
+        energy_sampler_stop(sampler, &reconnect_energy);
+        vTaskDelay(pdMS_TO_TICKS(50));
 #endif
 
         energy_sampler_start(sampler);
@@ -165,7 +200,7 @@ void scenario_mqtt_run(energy_sampler_t *sampler) {
         int msg_id = esp_mqtt_client_publish(s_client,
                                              CONFIG_MQTT_TOPIC_PUBKEY,
                                              (const char *)payload_pub,
-                                             sizeof(payload_pub),
+                                             MLKEM_PUBLICKEY_BYTES + 4,
                                              CONFIG_MQTT_QOS,
                                              0);
         if (msg_id < 0) {
@@ -221,6 +256,8 @@ void scenario_mqtt_run(energy_sampler_t *sampler) {
                 decaps_cycles = mlkem_cycle_diff(c0, c1);
                 if (ret != 0) {
                     ESP_LOGE(TAG, "Decaps failed (iter %u)", (unsigned)iter);
+                } else {
+                    bytes_to_hex(ss_dec_hex, sizeof(ss_dec_hex), ss_dec, MLKEM_SHAREDSECRET_BYTES);
                 }
             }
         }
@@ -240,7 +277,7 @@ void scenario_mqtt_run(energy_sampler_t *sampler) {
             rssi_dbm = ap_info.rssi;
         }
 
-        uint32_t pub_bytes = sizeof(payload_pub);
+        uint32_t pub_bytes = MLKEM_PUBLICKEY_BYTES + 4;
         uint32_t ct_bytes = MLKEM_CIPHERTEXT_BYTES + 4;
         uint32_t overhead_bytes = mqtt_overhead_bytes(CONFIG_MQTT_TOPIC_PUBKEY) +
                                   mqtt_overhead_bytes(CONFIG_MQTT_TOPIC_CIPHERTEXT);
@@ -259,8 +296,11 @@ void scenario_mqtt_run(energy_sampler_t *sampler) {
                        net_latency_us,
                        jitter_us,
                        energy.energy_uj,
+                       reconnect_us,
+                       reconnect_energy.energy_uj,
                        rssi_dbm,
                        packet_loss,
+                       ss_dec_hex,
                        pub_bytes,
                        ct_bytes,
                        overhead_bytes,

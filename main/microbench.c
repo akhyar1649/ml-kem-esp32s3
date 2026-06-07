@@ -34,75 +34,82 @@ static const char *TAG = "microbench";
 #error "Select an ML-KEM variant in menuconfig"
 #endif
 
-static void log_op(uint32_t iter,
-                   const char *op,
-                   uint32_t cycles,
-                   int64_t time_us,
-                   uint64_t energy_uj) {
-    uint32_t heap_free = esp_get_free_heap_size();
-    uint32_t heap_min = esp_get_minimum_free_heap_size();
-    uint32_t stack_hwm_bytes = (uint32_t)uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
-    metrics_log_s2(iter, MLKEM_VARIANT_NAME, op, cycles, time_us, energy_uj, heap_free, heap_min, stack_hwm_bytes);
-}
-
-static void fill_poly(poly *p) {
-    for (size_t i = 0; i < KYBER_N; i++) {
-        int16_t v = (int16_t)((i * 17u + 3u) % KYBER_Q);
-        if (v > (KYBER_Q / 2)) {
-            v = (int16_t)(v - KYBER_Q);
-        }
-        p->coeffs[i] = v;
+#if CONFIG_MLKEM_MICROBENCH
+    static void log_op(uint32_t iter,
+                    const char *op,
+                    uint32_t cycles,
+                    int64_t time_us,
+                    uint64_t energy_uj) {
+        uint32_t heap_free = esp_get_free_heap_size();
+        uint32_t heap_min = esp_get_minimum_free_heap_size();
+        uint32_t stack_hwm_bytes = (uint32_t)uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
+        metrics_log_s2(iter, MLKEM_VARIANT_NAME, op, cycles, time_us, energy_uj, heap_free, heap_min, stack_hwm_bytes);
     }
-}
+
+    static void fill_poly(poly *p) {
+        for (size_t i = 0; i < KYBER_N; i++) {
+            int16_t v = (int16_t)((i * 17u + 3u) % KYBER_Q);
+            if (v > (KYBER_Q / 2)) {
+                v = (int16_t)(v - KYBER_Q);
+            }
+            p->coeffs[i] = v;
+        }
+    }
+#endif
 
 void mlkem_microbench_run(energy_sampler_t *sampler) {
-    ESP_LOGI(TAG, "Microbench enabled (%u iterations)", (unsigned)CONFIG_MLKEM_MICROBENCH_ITERS);
+    #if !CONFIG_MLKEM_MICROBENCH
+        ESP_LOGW(TAG, "Microbench disabled");
+        return;
+    #else
+        ESP_LOGI(TAG, "Microbench enabled (%u iterations)", (unsigned)CONFIG_MLKEM_MICROBENCH_ITERS);
 
-    poly base_a = {0};
-    poly base_b = {0};
-    poly a_ntt = {0};
-    poly b_ntt = {0};
-    poly work = {0};
-    poly out = {0};
+        poly base_a = {0};
+        poly base_b = {0};
+        poly a_ntt = {0};
+        poly b_ntt = {0};
+        poly work = {0};
+        poly out = {0};
 
-    fill_poly(&base_a);
-    fill_poly(&base_b);
+        fill_poly(&base_a);
+        fill_poly(&base_b);
 
-    a_ntt = base_a;
-    b_ntt = base_b;
-    MB_POLY_NTT(&a_ntt);
-    MB_POLY_NTT(&b_ntt);
+        a_ntt = base_a;
+        b_ntt = base_b;
+        MB_POLY_NTT(&a_ntt);
+        MB_POLY_NTT(&b_ntt);
 
-    for (uint32_t iter = 0; iter < CONFIG_MLKEM_MICROBENCH_ITERS; iter++) {
-        energy_result_t energy = {0};
+        for (uint32_t iter = 0; iter < CONFIG_MLKEM_MICROBENCH_ITERS; iter++) {
+            energy_result_t energy = {0};
 
-        memcpy(&work, &base_a, sizeof(work));
-        energy_sampler_start(sampler);
-        int64_t t0 = esp_timer_get_time();
-        uint32_t c0 = esp_cpu_get_cycle_count();
-        MB_POLY_NTT(&work);
-        uint32_t c1 = esp_cpu_get_cycle_count();
-        int64_t t1 = esp_timer_get_time();
-        energy_sampler_stop(sampler, &energy);
-        log_op(iter, "mb_ntt", mlkem_cycle_diff(c0, c1), (t1 - t0), energy.energy_uj);
+            memcpy(&work, &base_a, sizeof(work));
+            energy_sampler_start(sampler);
+            int64_t t0 = esp_timer_get_time();
+            uint32_t c0 = esp_cpu_get_cycle_count();
+            MB_POLY_NTT(&work);
+            uint32_t c1 = esp_cpu_get_cycle_count();
+            int64_t t1 = esp_timer_get_time();
+            energy_sampler_stop(sampler, &energy);
+            log_op(iter, "mb_ntt", mlkem_cycle_diff(c0, c1), (t1 - t0), energy.energy_uj);
 
-        memcpy(&work, &a_ntt, sizeof(work));
-        energy_sampler_start(sampler);
-        t0 = esp_timer_get_time();
-        c0 = esp_cpu_get_cycle_count();
-        MB_POLY_INVNTT(&work);
-        c1 = esp_cpu_get_cycle_count();
-        t1 = esp_timer_get_time();
-        energy_sampler_stop(sampler, &energy);
-        log_op(iter, "mb_invntt", mlkem_cycle_diff(c0, c1), (t1 - t0), energy.energy_uj);
+            memcpy(&work, &a_ntt, sizeof(work));
+            energy_sampler_start(sampler);
+            t0 = esp_timer_get_time();
+            c0 = esp_cpu_get_cycle_count();
+            MB_POLY_INVNTT(&work);
+            c1 = esp_cpu_get_cycle_count();
+            t1 = esp_timer_get_time();
+            energy_sampler_stop(sampler, &energy);
+            log_op(iter, "mb_invntt", mlkem_cycle_diff(c0, c1), (t1 - t0), energy.energy_uj);
 
-        energy_sampler_start(sampler);
-        t0 = esp_timer_get_time();
-        c0 = esp_cpu_get_cycle_count();
-        MB_POLY_BASEMUL(&out, &a_ntt, &b_ntt);
-        c1 = esp_cpu_get_cycle_count();
-        t1 = esp_timer_get_time();
-        energy_sampler_stop(sampler, &energy);
-        log_op(iter, "mb_basemul", mlkem_cycle_diff(c0, c1), (t1 - t0), energy.energy_uj);
-    }
+            energy_sampler_start(sampler);
+            t0 = esp_timer_get_time();
+            c0 = esp_cpu_get_cycle_count();
+            MB_POLY_BASEMUL(&out, &a_ntt, &b_ntt);
+            c1 = esp_cpu_get_cycle_count();
+            t1 = esp_timer_get_time();
+            energy_sampler_stop(sampler, &energy);
+            log_op(iter, "mb_basemul", mlkem_cycle_diff(c0, c1), (t1 - t0), energy.energy_uj);
+        }
+    #endif
 }

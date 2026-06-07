@@ -101,6 +101,7 @@ static inline void mlkem_pie_mul_lo_8x2(const int16_t *a0,
                                         const int16_t *a1,
                                         const int16_t *b1,
                                         int16_t *out1) {
+#if defined(MLKEM_PIE_AGGRESSIVE)
     const int16_t *pa0 = a0;
     const int16_t *pb0 = b0;
     int16_t *po0 = out0;
@@ -133,6 +134,10 @@ static inline void mlkem_pie_mul_lo_8x2(const int16_t *a0,
                      "rsync\n"
                      :
                      : "a"(sar_old));
+#else
+    mlkem_pie_mul_lo_8(a0, b0, out0);
+    mlkem_pie_mul_lo_8(a1, b1, out1);
+#endif
 }
 
 // PIE vector multiply helper for 8x int16 lanes.
@@ -197,6 +202,7 @@ static inline void mlkem_pie_mul_lohi_8x2(const int16_t *a0,
                                           const int16_t *b1,
                                           int16_t *lo1,
                                           int16_t *hi1) {
+#if defined(MLKEM_PIE_AGGRESSIVE)
     const int16_t *pa0 = a0;
     const int16_t *pb0 = b0;
     int16_t *plo0 = lo0;
@@ -257,6 +263,10 @@ static inline void mlkem_pie_mul_lohi_8x2(const int16_t *a0,
                      "rsync\n"
                      :
                      : "a"(sar_old));
+#else
+    mlkem_pie_mul_lohi_8(a0, b0, lo0, hi0);
+    mlkem_pie_mul_lohi_8(a1, b1, lo1, hi1);
+#endif
 }
 
 // PIE Montgomery reduce helper for 8x lanes.
@@ -266,20 +276,41 @@ static inline void mlkem_pie_mul_lohi_8x2(const int16_t *a0,
 static inline void mlkem_pie_montgomery_reduce_vec8(const int16_t *prod_lo,
                                                     const int16_t *prod_hi,
                                                     int16_t *out) {
+    const int16_t *qinvp;
+    const int16_t *qp;
+#if defined(MLKEM_PIE_AGGRESSIVE)
+    static const int16_t qinv_vec[8] __attribute__((aligned(16))) = {
+        (int16_t)QINV, (int16_t)QINV, (int16_t)QINV, (int16_t)QINV,
+        (int16_t)QINV, (int16_t)QINV, (int16_t)QINV, (int16_t)QINV
+    };
+    static const int16_t q_vec[8] __attribute__((aligned(16))) = {
+        (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q,
+        (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q
+    };
+#else
     int16_t qinv_vec[8] __attribute__((aligned(16)));
     int16_t q_vec[8] __attribute__((aligned(16)));
+#endif
     int16_t tvec[8] __attribute__((aligned(16)));
     int16_t tq_lo[8] __attribute__((aligned(16)));
     int16_t tq_hi[8] __attribute__((aligned(16)));
     unsigned int i;
 
+#if defined(MLKEM_PIE_AGGRESSIVE)
+    qinvp = qinv_vec;
+    qp = q_vec;
+#else
     for (i = 0; i < 8; i++) {
         qinv_vec[i] = (int16_t)QINV;
         q_vec[i] = (int16_t)KYBER_Q;
     }
 
-    mlkem_pie_mul_lo_8(prod_lo, qinv_vec, tvec);
-    mlkem_pie_mul_lohi_8(tvec, q_vec, tq_lo, tq_hi);
+    qinvp = qinv_vec;
+    qp = q_vec;
+#endif
+
+    mlkem_pie_mul_lo_8(prod_lo, qinvp, tvec);
+    mlkem_pie_mul_lohi_8(tvec, qp, tq_lo, tq_hi);
 
     for (i = 0; i < 8; i++) {
         int32_t a = ((int32_t)prod_hi[i] << 16) | (uint16_t)prod_lo[i];
@@ -296,8 +327,21 @@ static inline void mlkem_pie_montgomery_reduce_vec8x2(const int16_t *prod_lo0,
                                                       const int16_t *prod_lo1,
                                                       const int16_t *prod_hi1,
                                                       int16_t *out1) {
+    const int16_t *qinvp;
+    const int16_t *qp;
+#if defined(MLKEM_PIE_AGGRESSIVE)
+    static const int16_t qinv_vec[8] __attribute__((aligned(16))) = {
+        (int16_t)QINV, (int16_t)QINV, (int16_t)QINV, (int16_t)QINV,
+        (int16_t)QINV, (int16_t)QINV, (int16_t)QINV, (int16_t)QINV
+    };
+    static const int16_t q_vec[8] __attribute__((aligned(16))) = {
+        (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q,
+        (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q, (int16_t)KYBER_Q
+    };
+#else
     int16_t qinv_vec[8] __attribute__((aligned(16)));
     int16_t q_vec[8] __attribute__((aligned(16)));
+#endif
     int16_t tvec0[8] __attribute__((aligned(16)));
     int16_t tvec1[8] __attribute__((aligned(16)));
     int16_t tq_lo0[8] __attribute__((aligned(16)));
@@ -306,13 +350,21 @@ static inline void mlkem_pie_montgomery_reduce_vec8x2(const int16_t *prod_lo0,
     int16_t tq_hi1[8] __attribute__((aligned(16)));
     unsigned int i;
 
+#if defined(MLKEM_PIE_AGGRESSIVE)
+    qinvp = qinv_vec;
+    qp = q_vec;
+#else
     for (i = 0; i < 8; i++) {
         qinv_vec[i] = (int16_t)QINV;
         q_vec[i] = (int16_t)KYBER_Q;
     }
 
-    mlkem_pie_mul_lo_8x2(prod_lo0, qinv_vec, tvec0, prod_lo1, qinv_vec, tvec1);
-    mlkem_pie_mul_lohi_8x2(tvec0, q_vec, tq_lo0, tq_hi0, tvec1, q_vec, tq_lo1, tq_hi1);
+    qinvp = qinv_vec;
+    qp = q_vec;
+#endif
+
+    mlkem_pie_mul_lo_8x2(prod_lo0, qinvp, tvec0, prod_lo1, qinvp, tvec1);
+    mlkem_pie_mul_lohi_8x2(tvec0, qp, tq_lo0, tq_hi0, tvec1, qp, tq_lo1, tq_hi1);
 
     for (i = 0; i < 8; i++) {
         int32_t a0 = ((int32_t)prod_hi0[i] << 16) | (uint16_t)prod_lo0[i];

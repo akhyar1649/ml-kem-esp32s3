@@ -28,25 +28,27 @@ static void log_op(uint32_t iter,
     metrics_log_s2(iter, MLKEM_VARIANT_NAME, op, cycles, time_us, energy_uj, heap_free, heap_min, stack_hwm_bytes);
 }
 
-static bool mlkem_selftest(uint8_t *pk,
-                           uint8_t *sk,
-                           uint8_t *ct,
-                           uint8_t *ss_enc,
-                           uint8_t *ss_dec) {
-    int ret = mlkem_keypair(pk, sk);
-    if (ret != 0) {
-        return false;
+#if CONFIG_MLKEM_SELFTEST
+    static bool mlkem_selftest(uint8_t *pk,
+                            uint8_t *sk,
+                            uint8_t *ct,
+                            uint8_t *ss_enc,
+                            uint8_t *ss_dec) {
+        int ret = mlkem_keypair(pk, sk);
+        if (ret != 0) {
+            return false;
+        }
+        ret = mlkem_encaps(ct, ss_enc, pk);
+        if (ret != 0) {
+            return false;
+        }
+        ret = mlkem_decaps(ss_dec, ct, sk);
+        if (ret != 0) {
+            return false;
+        }
+        return memcmp(ss_enc, ss_dec, MLKEM_SHAREDSECRET_BYTES) == 0;
     }
-    ret = mlkem_encaps(ct, ss_enc, pk);
-    if (ret != 0) {
-        return false;
-    }
-    ret = mlkem_decaps(ss_dec, ct, sk);
-    if (ret != 0) {
-        return false;
-    }
-    return memcmp(ss_enc, ss_dec, MLKEM_SHAREDSECRET_BYTES) == 0;
-}
+#endif
 
 void scenario_local_run(energy_sampler_t *sampler) {
     ESP_LOGI(TAG, "Scenario 2: local compute (%s)", MLKEM_VARIANT_NAME);

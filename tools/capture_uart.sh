@@ -2,7 +2,9 @@
 set -euo pipefail
 
 if [ $# -lt 4 ]; then
-    echo "Usage: $0 <port> <scenario:s1|s2> <variant:512|768|1024> <pie:pieon|pieoff> [baud]"
+    echo "Usage:"
+    echo "  s1: $0 <port> s1 <variant:512|768|1024> <pie:pieon|pieoff> <reconn|session> [baud]"
+    echo "  s2: $0 <port> s2 <variant:512|768|1024> <pie:pieon|pieoff> [baud]"
     exit 1
 fi
 
@@ -10,25 +12,22 @@ PORT="$1"
 SCENARIO="$2"
 VARIANT="$3"
 PIE_ARG="${4:-}"
-BAUD_ARG="${5:-}"
+ARG5="${5:-}"
+ARG6="${6:-}"
 
 case "$PIE_ARG" in
     pieon|pieoff)
         PIE_TAG="$PIE_ARG"
-        BAUD="${BAUD_ARG:-921600}"
         ;;
     pie|on)
         PIE_TAG="pieon"
-        BAUD="${BAUD_ARG:-921600}"
         ;;
     nopie|off)
         PIE_TAG="pieoff"
-        BAUD="${BAUD_ARG:-921600}"
         ;;
     *)
         if [[ "$PIE_ARG" =~ ^[0-9]+$ ]]; then
             PIE_TAG="pieoff"
-            BAUD="$PIE_ARG"
             echo "PIE flag missing, defaulting to pieoff" >&2
         else
             echo "Invalid pie flag: $PIE_ARG (use pieon or pieoff)"
@@ -37,13 +36,36 @@ case "$PIE_ARG" in
         ;;
 esac
 
+# Parse optional reconnect tag (Scenario 1 only) and baud.
+# Arg5 can be: reconn|session (reconnect tag), a number (baud, legacy), or empty.
+RECONN_TAG=""
+BAUD_ARG=""
+if [[ "$ARG5" == "reconn" || "$ARG5" == "session" ]]; then
+    RECONN_TAG="$ARG5"
+    BAUD_ARG="$ARG6"
+elif [[ "$ARG5" =~ ^[0-9]+$ ]]; then
+    BAUD_ARG="$ARG5"
+elif [[ -n "$ARG5" ]]; then
+    echo "Invalid arg5: $ARG5 (expected reconn, session, baud number, or empty)"
+    exit 1
+fi
+
+# For Scenario 1, reconnect tag is required.
+if [[ "$SCENARIO" == "s1" && -z "$RECONN_TAG" ]]; then
+    echo "Error: Scenario 1 requires a reconnect tag as arg5 (reconn or session)"
+    echo "  Example: $0 $PORT s1 $VARIANT $PIE_TAG reconn"
+    exit 1
+fi
+
+BAUD="${BAUD_ARG:-921600}"
+
 case "$SCENARIO" in
     s1|s2) ;;
     *)
         echo "Invalid scenario: $SCENARIO (use s1 or s2)"
         exit 1
         ;;
- esac
+esac
 
 case "$VARIANT" in
     512|768|1024) ;;
@@ -51,7 +73,7 @@ case "$VARIANT" in
         echo "Invalid variant: $VARIANT (use 512, 768, or 1024)"
         exit 1
         ;;
- esac
+esac
 
 if [ -z "${IDF_PATH:-}" ] && [ -f "$HOME/esp/esp-idf/export.sh" ]; then
     # Best-effort ESP-IDF environment setup.
@@ -62,8 +84,15 @@ fi
 TS="$(date +"%Y%m%d_%H%M%S")"
 RAW_DIR="data/raw"
 CSV_DIR="data/csv"
-RAW_LOG="$RAW_DIR/${SCENARIO}_${VARIANT}_${PIE_TAG}_${TS}.log"
-CSV_OUT="$CSV_DIR/${SCENARIO}_${VARIANT}_${PIE_TAG}_${TS}.csv"
+
+# Build filename: include reconnect tag only for Scenario 1.
+if [[ -n "$RECONN_TAG" ]]; then
+    FILE_BASE="${SCENARIO}_${VARIANT}_${PIE_TAG}_${RECONN_TAG}_${TS}"
+else
+    FILE_BASE="${SCENARIO}_${VARIANT}_${PIE_TAG}_${TS}"
+fi
+RAW_LOG="$RAW_DIR/${FILE_BASE}.log"
+CSV_OUT="$CSV_DIR/${FILE_BASE}.csv"
 
 mkdir -p "$RAW_DIR" "$CSV_DIR"
 

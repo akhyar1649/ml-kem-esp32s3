@@ -40,3 +40,7 @@ idf_component_register(
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE MLKEM_PIE=1)
+
+if(CONFIG_MLKEM_PIE_AGGRESSIVE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE MLKEM_PIE_AGGRESSIVE=1)
+endif()

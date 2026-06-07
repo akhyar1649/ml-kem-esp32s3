@@ -1,6 +1,7 @@
 import argparse
 import importlib
 import time
+from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
@@ -24,21 +25,36 @@ def load_kem(variant: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ML-KEM MQTT subscriber (Encaps on Windows)")
-    parser.add_argument("--broker", default="localhost", help="MQTT broker host")
+    parser = argparse.ArgumentParser(description="ML-KEM MQTT subscriber (Fedora)")
+    parser.add_argument("--broker", default="192.168.1.10", help="MQTT broker host")
     parser.add_argument("--port", type=int, default=1883, help="MQTT broker port")
     parser.add_argument("--username", default="", help="MQTT username")
     parser.add_argument("--password", default="", help="MQTT password")
+    parser.add_argument("--scenario", choices=["s1"], default="s1")
     parser.add_argument("--variant", choices=["512", "768", "1024"], default="512")
+    parser.add_argument("--pie", choices=["pieon", "pieoff"], default="pieoff")
+    parser.add_argument("--mode", choices=["reconn", "session"], default="session")
     parser.add_argument("--topic-pubkey", default="pqc/handshake/pubkey")
     parser.add_argument("--topic-ciphertext", default="pqc/handshake/ciphertext")
-    parser.add_argument("--csv-out", default="encaps_metrics.csv")
+    parser.add_argument("--csv-out", default="", help="Output CSV path (default: auto)")
     args = parser.parse_args()
 
     kem = load_kem(args.variant)
-    csv_file = open(args.csv_out, "a", encoding="utf-8")
+
+    if not args.csv_out or args.csv_out.lower() == "auto":
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        root_dir = Path(__file__).resolve().parents[1]
+        csv_dir = root_dir / "data" / "csv_subscriber"
+        csv_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = csv_dir / f"{args.scenario}_{args.variant}_{args.pie}_{args.mode}_{ts}.csv"
+    else:
+        csv_path = Path(args.csv_out)
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+
+    print(f"Subscriber CSV: {csv_path}")
+    csv_file = open(csv_path, "a", encoding="utf-8", newline="")
     if csv_file.tell() == 0:
-        csv_file.write("iter,variant,encaps_us\n")
+        csv_file.write("iter,variant,encaps_us,ss_enc_hex\n")
 
     def on_connect(client, userdata, flags, reason_code, properties=None):
         client.subscribe(args.topic_pubkey, qos=1)
@@ -51,14 +67,14 @@ def main():
         pubkey = payload[4:]
 
         t0 = time.perf_counter_ns()
-        ct, ss = kem.encrypt(pubkey)
+        ct, ss_enc = kem.encrypt(pubkey)
         t1 = time.perf_counter_ns()
 
         encaps_us = (t1 - t0) / 1000.0
         resp = iter_id.to_bytes(4, "little") + ct
         client.publish(args.topic_ciphertext, resp, qos=1, retain=False)
 
-        line = f"{iter_id},{args.variant},{int(encaps_us)}\n"
+        line = f"{iter_id},{args.variant},{int(encaps_us)},{ss_enc.hex()}\n"
         csv_file.write(line)
         csv_file.flush()
         print(line.strip())

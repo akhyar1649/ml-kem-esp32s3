@@ -7,47 +7,81 @@ This project runs ML-KEM (PQClean, clean C) on ESP32-S3 using ESP-IDF v5.4 with 
 
 Raw metrics are printed as CSV over UART.
 
-## Hardware wiring (CP2102 + INA219)
+## Experiment Matrix
 
-Goal: keep the ESP32-S3 power path flowing through INA219 so energy is measured.
+Total **18 run** (6 Scenario 2 + 12 Scenario 1) — ✅ done:
 
-Power path (example with 5V):
+| Scenario | Variant | PIE | Reconnect Mode | Status |
+|----------|---------|-----|----------------|--------|
+| S2 (local) | 512 | off | — | ✅ done |
+| S2 (local) | 512 | on  | — | ✅ done |
+| S2 (local) | 768 | off | — | ✅ done |
+| S2 (local) | 768 | on  | — | ✅ done |
+| S2 (local) | 1024 | off | — | ✅ done |
+| S2 (local) | 1024 | on  | — | ✅ done |
+| S1 (MQTT) | 512 | off | reconn (auth per-iter) | ✅ done |
+| S1 (MQTT) | 512 | off | session (session-reuse) | ✅ done |
+| S1 (MQTT) | 512 | on  | reconn | ✅ done |
+| S1 (MQTT) | 512 | on  | session | ✅ done |
+| S1 (MQTT) | 768 | off | reconn | ✅ done |
+| S1 (MQTT) | 768 | off | session | ✅ done |
+| S1 (MQTT) | 768 | on  | reconn | ✅ done |
+| S1 (MQTT) | 768 | on  | session | ✅ done |
+| S1 (MQTT) | 1024 | off | reconn | ✅ done |
+| S1 (MQTT) | 1024 | off | session | ✅ done |
+| S1 (MQTT) | 1024 | on  | reconn | ✅ done |
+| S1 (MQTT) | 1024 | on  | session | ✅ done |
+
+Setiap run S1 menghasilkan dua file CSV: satu dari ESP (`data/csv/`) dan satu dari subscriber (`data/csv_subscriber/`).
+Detail checklist ada di `docs/06-experiment-plan.md`.
+
+## Hardware wiring
+
+### Wiring Scenario 1 (Wi-Fi aktif) — Gunakan Adaptor Terpisah
+
+Wi-Fi ESP32-S3 membutuhkan peak current 300–500 mA. CP2102 tidak cukup kuat untuk ini dan dapat menyebabkan brownout. **Untuk Scenario 1, gunakan adaptor USB 5V ≥1A sebagai sumber daya, dan CP2102 hanya untuk UART.**
+
+Power path (Scenario 1):
 
 ```
-5V source -> INA219 VIN+
-INA219 VIN- -> ESP32 5V (or VBUS) pin
-GND (source, INA219, ESP32) all tied together
+Adaptor USB 5V ≥1A -> INA219 VIN+
+INA219 VIN-        -> ESP32 5V (VBUS)
+GND (adaptor, INA219, ESP32) semua terhubung
 ```
 
-INA219 logic (I2C):
+INA219 logic (I2C) — sama untuk semua skenario:
 
 ```
-ESP32 3V3 -> INA219 VCC
+ESP32 3V3  -> INA219 VCC
 ESP32 GPIO8 (SDA) -> INA219 SDA
 ESP32 GPIO9 (SCL) -> INA219 SCL
-ESP32 GND -> INA219 GND
+ESP32 GND  -> INA219 GND
 ```
 
-CP2102 6-pin UART (check your board labels):
+CP2102 — hanya UART untuk Scenario 1 (5V CP2102 tidak disambungkan ke ESP32):
 
 ```
 CP2102 TXD -> ESP32 RX0 (GPIO44 on most ESP32-S3 devkits)
 CP2102 RXD -> ESP32 TX0 (GPIO43 on most ESP32-S3 devkits)
 CP2102 GND -> ESP32 GND
-Optional auto-reset (only if your board supports it):
-CP2102 DTR -> ESP32 IO0 (BOOT)
-CP2102 RTS -> ESP32 EN (RESET)
-If you only have DTR:
-CP2102 DTR -> ESP32 IO0 (BOOT)
-RTS not connected (use manual RESET during flashing)
+Optional auto-reset:
+  CP2102 DTR -> ESP32 IO0 (BOOT)
+  CP2102 RTS -> ESP32 EN (RESET)
+If only DTR:
+  CP2102 DTR -> ESP32 IO0 (BOOT)
+  RTS not connected (use manual RESET during flashing)
 ```
 
-Notes:
+### Wiring Scenario 2 (local compute) — Kebijakan daya sama seperti Scenario 1
 
-- Use only one power source. If you power the board via CP2102 5V, route it through INA219 VIN+ and VIN-.
-- Avoid powering the board from USB-C while measuring energy (USB-C bypasses INA219).
-- If DTR is wired but RTS is not, press RESET once during flashing (manual reset).
-- If neither DTR nor RTS is wired, use BOOT + RESET buttons during flashing.
+Untuk konsistensi pengukuran energi dan menghindari brownout, gunakan adaptor USB 5V ≥1A sebagai sumber daya melalui INA219, dan gunakan CP2102 hanya untuk UART (TX/RX/GND). Jalur daya sama seperti Scenario 1; 5V dari CP2102 tidak disambungkan ke ESP32.
+
+Notes (berlaku semua skenario):
+
+- Gunakan hanya satu sumber daya. Jangan biarkan USB-C dan adaptor terhubung bersamaan.
+- Hindari powering dari USB-C langsung ke ESP32 saat mengukur energi (USB-C melewati INA219).
+- Jika DTR terhubung tapi RTS tidak: tekan RESET sekali saat flashing dimulai.
+- Jika tidak ada DTR/RTS: tahan BOOT, tekan RESET, lepas BOOT saat flashing mulai.
 
 ## Build and flash (step by step)
 
@@ -90,7 +124,9 @@ All settings are in `ML-KEM App`:
 
 1. Choose `Scenario 1 (MQTT handshake)` in menuconfig.
 2. Set broker URI, username, password, topics, and QoS.
-3. Set `Reconnect MQTT each iteration` to enable auth per iteration.
+3. Set `Reconnect MQTT each iteration`:
+   - `y` = auth per iteration (`reconn` mode) — reconnect ke broker setiap iterasi.
+   - `n` = session reuse (`session` mode) — satu sesi MQTT untuk semua iterasi.
 
 ### Scenario 2 (local compute)
 
@@ -133,10 +169,15 @@ Create password file:
 mosquitto_passwd -c /etc/mosquitto/pwfile <username>
 ```
 
-## Subscriber (Windows or Fedora)
+Konfigurasi contoh proyek sudah menyetel `set_tcp_nodelay true` untuk menonaktifkan Nagle/Delayed ACK sehingga latency kecil tidak terdistorsi. Gunakan file contoh ini apa adanya untuk Scenario 1.
 
-See [tools/windows_subscriber.py](tools/windows_subscriber.py). It subscribes to the pubkey topic, performs Encapsulation, then publishes ciphertext.
-It works on both Windows and Fedora (same Python script).
+## Subscriber
+
+Script utama: **[tools/fedora_subscriber.py](tools/fedora_subscriber.py)** — dijalankan di Laptop B (atau host yang sama) saat Scenario 1. Subscribes ke topic pubkey, lakukan Encapsulation, publish ciphertext balik, dan simpan timing encaps ke `data/csv_subscriber/`.
+
+Script alternatif: [tools/windows_subscriber.py](tools/windows_subscriber.py) — untuk host Windows, fungsionalitas inti sama.
+
+Untuk single-machine testing (broker + subscriber di satu laptop): [tools/temporary/fedora_subscriber_local.py](tools/temporary/fedora_subscriber_local.py).
 
 Recommended dependencies:
 
@@ -144,11 +185,7 @@ Recommended dependencies:
 pip install paho-mqtt pqcrypto
 ```
 
-If `pqcrypto` exposes Kyber names instead of ML-KEM names, the script falls back to `kyber512/768/1024`.
-
-For single-laptop testing (broker + subscriber on Fedora), you can also use
-[tools/temporary/fedora_subscriber_local.py](tools/temporary/fedora_subscriber_local.py). It writes encapsulation
-timings to a CSV file (set with `--csv-out`) and prints one CSV line per message.
+Jika `pqcrypto` mengekspos nama Kyber bukan ML-KEM, script otomatis fallback ke `kyber512/768/1024`.
 
 ## Capture raw CSV data (step by step)
 
@@ -160,29 +197,43 @@ Output folders (created automatically by the script):
 File naming pattern:
 
 ```
-data/raw/<s1|s2>_<variant>_<pieon|pieoff>_YYYYMMDD_HHMMSS.log
-data/csv/<s1|s2>_<variant>_<pieon|pieoff>_YYYYMMDD_HHMMSS.csv
+Scenario 2:
+  data/raw/s2_<variant>_<pieon|pieoff>_YYYYMMDD_HHMMSS.log
+  data/csv/s2_<variant>_<pieon|pieoff>_YYYYMMDD_HHMMSS.csv
+
+Scenario 1:
+  data/raw/s1_<variant>_<pieon|pieoff>_<reconn|session>_YYYYMMDD_HHMMSS.log
+  data/csv/s1_<variant>_<pieon|pieoff>_<reconn|session>_YYYYMMDD_HHMMSS.csv
+   data/csv_subscriber/s1_<variant>_<pieon|pieoff>_<reconn|session>_YYYYMMDD_HHMMSS.csv
+   data/csv_joined/s1_<variant>_<pieon|pieoff>_<reconn|session>_YYYYMMDD_HHMMSS_joined.csv
 ```
 
 Recommended capture script:
 
 ```
-bash tools/capture_uart.sh /dev/ttyUSB0 s2 512 pieoff
+Scenario 2: bash tools/capture_uart.sh /dev/ttyUSB0 s2 512 pieoff
+Scenario 1: bash tools/capture_uart.sh /dev/ttyUSB0 s1 512 pieoff reconn
 ```
 
 ### Scenario 1 (MQTT handshake)
 
+Setup jaringan: ESP32-S3 dan Laptop B (host subscriber) harus berada di jaringan Wi-Fi yang sama. Jika menggunakan OpenWrt router, ikuti panduan lengkap di [docs/11-openwrt-router-setup.md](docs/11-openwrt-router-setup.md). Pastikan setidaknya:
+- Port 1883 tidak diblokir firewall router untuk traffic LAN.
+- Broker berjalan di Laptop A/B dengan IP statis (atau DHCP dengan static lease).
+
 1. Start broker (Fedora example):
-   - `sudo mosquitto -c /etc/mosquitto/mosquitto.conf`
-2. Start subscriber (same laptop if needed):
-   - `python3 tools/temporary/fedora_subscriber_local.py --broker 127.0.0.1 --port 1883 --username <user> --password <pass> --variant 512`
-3. Build and flash the ESP32-S3 (see steps above).
-4. Capture UART CSV:
-   - `bash tools/capture_uart.sh /dev/ttyUSB0 s1 512 pieoff`
+   - `sudo mosquitto -c tools/fedora_mosquitto.conf`
+2. Start subscriber di host subscriber:
+   - `python3 tools/fedora_subscriber.py --broker <broker-ip> --port 1883 --username <user> --password <pass> --variant 512 --pie pieoff`
+3. Build dan flash ESP32-S3 dengan konfigurasi yang sesuai (scenario 1, variant, PIE, dan reconnect mode).
+4. Capture UART CSV (sertakan reconnect tag):
+   - Mode auth per-iter: `bash tools/capture_uart.sh /dev/ttyUSB0 s1 512 pieoff reconn`
+   - Mode session-reuse: `bash tools/capture_uart.sh /dev/ttyUSB0 s1 512 pieoff session`
 
 Notes:
 
-- The subscriber also prints `iter,variant,encaps_us` and saves to a CSV file (set with `--csv-out`).
+- Subscriber mencetak `iter,variant,encaps_us,ss_enc_hex` dan menyimpan ke `data/csv_subscriber/` (gunakan `--csv-out` untuk path custom).
+- Pastikan `Reconnect MQTT each iteration` di menuconfig sesuai dengan tag yang digunakan (`y` untuk `reconn`, `n` untuk `session`).
 
 ### Scenario 2 (local compute)
 
@@ -193,9 +244,15 @@ Notes:
 If you see task watchdog warnings, increase `INA219 sample period (ms)` in menuconfig (for example 10 ms).
 For better energy resolution, set FreeRTOS tick rate to 1000 Hz in menuconfig.
 
+## Analysis & QERS workflow
+
+- Panduan end-to-end preprocessing, perintah terminal, dan QERS (termasuk what-if bobot dan orientasi K/Co): lihat `docs/08-analysis-tools-and-workflows.md`.
+- Metodologi pembobotan AHP (Entropy × Prior) dan justifikasi akademik: lihat `docs/09-ahp-weighting-methodology.md`.
+- Default implementasi QERS saat ini: K dan Co diperlakukan sebagai COST; normalisasi dilakukan per-mode (session/reconn) untuk fairness.
+
 ## Notes
 
-- Scenario 1 connects once and performs 100 handshake iterations on the same MQTT session.
-- If `Reconnect MQTT each iteration` is enabled, Scenario 1 will reconnect before each iteration (auth per iter) and the connect time is excluded from the CSV window.
+- In `session` mode, Scenario 1 connects once and performs all handshake iterations on the same MQTT session.
+- In `reconn` mode, Scenario 1 reconnects before each iteration; reconnect time/energy are recorded separately (`reconnect_us`, `reconnect_energy_uj`) and excluded from the handshake window (`handshake_us`, `energy_uj`).
 - Energy per iteration is integrated by sampling INA219 during the measured window.
 - CPU utilization for scenario 1 is approximated as (keygen_us + decaps_us) / handshake_us.
